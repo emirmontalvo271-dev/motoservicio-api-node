@@ -22,6 +22,14 @@ function Map() {
   const [isLoading, setISLoading] = useState<boolean>(Boolean(apiKey));
   const [loadError, setLoadError] = useState<string>("");
 
+  // Nombres del origen y destino
+  const [displayNameOrigen, setDisplayNameOrigen] = useState(
+    "Ubicación no disponible"
+  );
+  const [displayNameDestino, setDisplayNameDestino] = useState(
+    "Sin destino"
+  );
+
   useEffect(() => {
     if (!apiKey || !mapElement.current) {
       return;
@@ -30,22 +38,77 @@ function Map() {
     async function inicializarMapa() {
       try {
         setISLoading(true);
+        const currentPosition = await new Promise<GeolocationPosition | null>(
+          (resolve) => {
+            if (!navigator.geolocation) {
+              resolve(null);
+              return;
+            }
+
+            navigator.geolocation.getCurrentPosition(
+              resolve,
+              () => resolve(null),
+              {
+                enableHighAccuracy: true,
+                timeout: 10000,
+              },
+            );
+          },
+        );
         const { Map } = await importLibrary("maps");
+        const { AdvancedMarkerElement } = await importLibrary("marker");
 
         if (!mapElement.current) {
           return;
         }
 
-        new Map(mapElement.current, {
-          center: {
-            lat: 18.5141463,
-            lng: -88.3059787,
-          },
+        const position = currentPosition
+          ? {
+              lat: currentPosition?.coords.latitude,
+              lng: currentPosition?.coords.longitude,
+            }
+          : {
+              lat: 18.5141463,
+              lng: -88.3059787,
+            };
+
+        const map = new Map(mapElement.current, {
+          center: position,
           zoom: 14,
+          mapId: import.meta.env.VITE_GOOGLE_MAPS_MAP_ID,
           mapTypeControl: true, // tab para ver Mapa o Satelite
           streetViewControl: true, //muñequito para caminar en la calle
           fullscreenControl: true, //boton para hacer full el mapa
         });
+
+        if (currentPosition) {
+          const locationDot = document.createElement("div");
+          locationDot.className =
+            "h-4 w-4 rounded-full border-2 border-white bg-blue-500 shadow-[0_0_0_8px_rgba(59,130,246,0.25)] animate-pulse";
+
+          new AdvancedMarkerElement({
+            map,
+            position,
+            content: locationDot,
+            zIndex: 1000,
+          });
+
+          // Obtener el nombre real del origen
+          try {
+            const { Geocoder } = await importLibrary("geocoding");
+            const geocoder = new Geocoder();
+
+            const { results } = await geocoder.geocode({
+              location: position,
+            });
+
+            if (results[0]) {
+              setDisplayNameOrigen(results[0].formatted_address);
+            }
+          } catch (error) {
+            console.log("Error al obtener el origen", error);
+          }
+        }
       } catch (error) {
         console.log("No se pudo cargar Google Maps", error);
         setLoadError("No se pudo cargar el mapa");
@@ -55,6 +118,66 @@ function Map() {
     }
 
     void inicializarMapa();
+  }, []);
+
+  // Obtener el nombre real del destino
+  useEffect(() => {
+    if (!apiKey) {
+      return;
+    }
+
+    const inputDestino = document.getElementById(
+      "destAddress"
+    ) as HTMLInputElement | null;
+
+    if (!inputDestino) {
+      return;
+    }
+
+    let solicitud = 0;
+
+    const obtenerDestino = async () => {
+      const solicitudActual = ++solicitud;
+      const direccion = inputDestino.value.trim();
+
+      if (!direccion) {
+        setDisplayNameDestino("Sin destino");
+        return;
+      }
+
+      try {
+        const { Geocoder } = await importLibrary("geocoding");
+        const geocoder = new Geocoder();
+
+        const { results } = await geocoder.geocode({
+          address: direccion,
+          region: "mx",
+        });
+
+        if (solicitudActual !== solicitud) {
+          return;
+        }
+
+        if (results[0]) {
+          setDisplayNameDestino(results[0].formatted_address);
+        } else {
+          setDisplayNameDestino("Destino no encontrado");
+        }
+      } catch (error) {
+        console.log("Error al obtener el destino", error);
+
+        if (solicitudActual === solicitud) {
+          setDisplayNameDestino("Destino no encontrado");
+        }
+      }
+    };
+
+    inputDestino.addEventListener("blur", obtenerDestino);
+
+    return () => {
+      solicitud++;
+      inputDestino.removeEventListener("blur", obtenerDestino);
+    };
   }, []);
 
   const mapMessage =
@@ -83,7 +206,9 @@ function Map() {
       <div className="px-5 py-3 bg-surface-container-low/50 flex items-center justify-between text-xs text-secondary border-t border-border-subtle/60">
         <div className="flex items-center gap-1.5">
           <span className="w-2 h-2 rounded-full bg-blue-600"></span>
-          <span className="text-on-surface font-medium">Origen: Centro</span>
+          <span className="text-on-surface font-medium">
+            Origen: {displayNameOrigen}
+          </span>
         </div>
         <span className="text-slate-300">•</span>
         <div className="flex items-center gap-1.5">
@@ -91,8 +216,9 @@ function Map() {
           <span
             className="text-on-surface font-medium truncate max-w-[170px]"
             id="mapDestPreview"
+            title={displayNameDestino}
           >
-            Av. Las Camelias #420
+            {displayNameDestino}
           </span>
         </div>
       </div>
